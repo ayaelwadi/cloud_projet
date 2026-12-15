@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gestionnaire de tâches</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Gestionnaire de tâches</h1>
+    <form id="formulaire">
+      <label for="titre">Nouvelle tâche</label>
+      <input id="titre" maxlength="200" required>
+      <button type="submit">Ajouter</button>
+    </form>
+    <p id="message" role="status"></p>
+    <ul id="liste"></ul>
+  </main>
+</body>
+</html>

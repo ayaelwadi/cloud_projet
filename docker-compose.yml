@@ -1,0 +1,46 @@
+x-app: &app
+  build: .
+  image: cloud-projet-app:local
+  environment: &env
+    PGHOST: db
+    PGDATABASE: tasks
+    PGUSER: tasks
+    PGPASSWORD: ${POSTGRES_PASSWORD:?Créez le fichier .env à partir de .env.example}
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: tasks
+      POSTGRES_USER: tasks
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Créez le fichier .env à partir de .env.example}
+    volumes:
+      - donnees:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "tasks", "-d", "tasks"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Crée la table, puis s'arrête.
+  migration:
+    <<: *app
+    command: ["python", "-m", "app.db"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    <<: *app
+    ports:
+      - "127.0.0.1:8000:8000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    depends_on:
+      migration:
+        condition: service_completed_successfully
+
+volumes:
+  donnees:
