@@ -244,7 +244,7 @@ jobs:
       - name: Vérifier que l'application répond
         run: curl --fail --silent --show-error http://127.0.0.1:8000/health
       - name: Journaux en cas d'échec
-        if: failure()
+        if: failure() && hashFiles('.env') != ''
         run: docker compose logs
 
       # Publication et signature : uniquement pour main, après tous les contrôles.

@@ -89,7 +89,10 @@ Règles :
 | 2026-12-18 | `mcp` 1.29.0 (dépendance de Semgrep, `ci/requirements-security.txt`) | 1 HIGH, 4 MEDIUM, corrigées en 1.30.0 | risque accepté | Semgrep 1.189 et 1.190 imposent `mcp==1.29.0` : aucune mise à jour possible sans casser l'outil. Le code vulnérable (client OAuth, transports HTTP du mode serveur MCP) n'est pas exécuté par `semgrep scan`. L'outil tourne seulement dans un runner jetable, sans secret. | 2027-03-01 |
 | 2026-12-18 | `wcmatch` 8.5.2 (dépendance de Semgrep) | 1 MEDIUM (ReDoS), corrigée en 11.2 | risque accepté | Semgrep impose `wcmatch~=8.3`. La faille demande des noms de fichiers contrôlés par un attaquant, alors que Semgrep n'analyse que les fichiers du dépôt, déjà revus en pull request. | 2027-03-01 |
 
-Action de suivi : à chaque nouvelle version de Semgrep, régénérer `ci/requirements-security.txt` et supprimer ces lignes dès que les versions corrigées sont acceptées.
+| 2026-12-18 | `asteval` 1.0.6 (dépendance de Checkov, `ci/requirements-checkov.txt`) | 2 MEDIUM, corrigées en 1.0.9 | risque accepté | Checkov 3.4.15 (dernière version) impose `asteval==1.0.6`. Obtenir la version corrigée imposerait de revenir à Checkov 3.2, plus ancien et moins complet. Checkov n'évalue que les fichiers du dépôt, déjà revus en pull request. | 2027-03-01 |
+| 2026-12-18 | `ecdsa` 0.19.x (dépendance de Checkov) | 1 HIGH, **aucun correctif publié** | risque accepté | Faille de canal auxiliaire temporel (attaque Minerva) lors d'une signature avec une clé privée. Checkov ne signe rien et ne manipule aucune clé : la partie vulnérable n'est jamais appelée. | 2027-03-01 |
+
+Action de suivi : à chaque nouvelle version de Semgrep ou de Checkov, régénérer `ci/requirements-security.txt` et supprimer ces lignes dès que les versions corrigées sont acceptées.
 
 ## 5. Chaîne d'approvisionnement des outils
 
