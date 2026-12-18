@@ -10,10 +10,30 @@ Ce document fixe ce que le pipeline vérifie, ce qui bloque une livraison, et co
 | SAST | Semgrep (règles `p/python`, `p/flask`, `p/javascript`) | CI | au moins un résultat |
 | SAST | Bandit | CI | sévérité ≥ moyenne **et** confiance ≥ moyenne |
 | SCA | Trivy | CI | vulnérabilité HIGH ou CRITICAL **avec un correctif disponible** |
+| Dockerfile | Hadolint | CI | une règle non respectée (niveau warning ou plus) |
+| IaC | Checkov (Dockerfile, workflows, Kubernetes, Helm, Terraform) | CI | un contrôle échoue |
+| Image | Trivy | CI | vulnérabilité HIGH ou CRITICAL corrigeable dans l'image finale |
 | Dépendances | Dependabot | GitHub, chaque semaine | ne bloque pas : propose une pull request |
 | Tests | pytest | CI | un test échoue ou la couverture < 80 % |
 
-L'image Docker n'est construite que si tous ces contrôles passent.
+L'image Docker n'est construite que si tous ces contrôles passent. Elle n'est **publiée et signée** que sur `main`, après le scan de l'image et un test de démarrage.
+
+### Signature et SBOM
+
+Chaque image publiée sur `ghcr.io/ayaelwadi/cloud_projet` est :
+- **identifiée par son digest** (`@sha256:...`), jamais par un tag modifiable ;
+- **signée avec Cosign en mode sans clé** : la signature est liée à l'identité OIDC du workflow GitHub (`.github/workflows/ci.yml@refs/heads/main`). Il n'y a donc aucune clé privée à stocker ni à faire fuiter, et la signature est enregistrée dans le journal public Rekor ;
+- **accompagnée de son SBOM** (CycloneDX), attaché à l'image sous forme d'attestation signée. Le SBOM est aussi conservé au format SPDX dans les artefacts du pipeline.
+
+Vérifier une image à la main :
+
+```
+cosign verify ghcr.io/ayaelwadi/cloud_projet@sha256:<digest> \
+  --certificate-identity https://github.com/ayaelwadi/cloud_projet/.github/workflows/ci.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Seule une image signée par ce workflow, depuis `main`, est autorisée à être déployée (contrôle appliqué par Kyverno à la phase 4).
 
 Les vulnérabilités MEDIUM et LOW ne bloquent pas. Elles apparaissent dans l'onglet **Security → Code scanning** de GitHub et doivent être traitées dans les délais du point 3.
 
@@ -44,6 +64,8 @@ Toute exception doit être **ciblée, justifiée et visible en revue de code**. 
 | Bandit | commentaire sur la ligne : `# nosec <code, ex. B608> -- <justification>` |
 | Trivy | fichier `.trivyignore.yaml`, avec une date d'expiration obligatoire (voir ci-dessous) |
 | Gitleaks | empreinte (fingerprint) du résultat dans `.gitleaksignore`, uniquement pour un faux secret (exemple de documentation, donnée de test) |
+| Hadolint | commentaire au-dessus de l'instruction : `# hadolint ignore=<code, ex. DL3008>` suivi de la justification |
+| Checkov | commentaire dans la ressource : `# checkov:skip=<id, ex. CKV_DOCKER_2>: <justification>` |
 
 Exemple d'exception Trivy, qui cesse d'être valable à la date indiquée :
 
@@ -64,8 +86,8 @@ Règles :
 
 Les outils du pipeline sont eux-mêmes une cible (voir la compromission de `trivy-action` en mars 2026). Pour s'en protéger :
 - les actions GitHub sont référencées par leur **SHA** de commit, pas par un tag modifiable ;
-- Gitleaks et Trivy sont téléchargés depuis leur page de release officielle, puis leur **empreinte SHA-256** est vérifiée avant exécution ;
-- Semgrep et Bandit sont installés avec `pip --require-hashes` depuis `requirements-security.txt` ;
-- les images Docker de base sont figées par **digest**.
+- Gitleaks, Trivy, Hadolint, Syft et Cosign sont téléchargés depuis leur page de release officielle, puis leur **empreinte SHA-256** est vérifiée avant exécution ;
+- Semgrep, Bandit et Checkov sont installés avec `pip --require-hashes` depuis le dossier `ci/` ;
+- les images Docker (Python, PostgreSQL) sont figées par **digest**.
 
-Dependabot propose les mises à jour de toutes ces versions.
+Dependabot propose les mises à jour des actions, des images et des dépendances de l'application. Les outils du dossier `ci/` et les empreintes du workflow sont mis à jour à la main, au moins une fois par phase.

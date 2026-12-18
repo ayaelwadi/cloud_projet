@@ -1,4 +1,6 @@
 # Dependabot propose chaque semaine une pull request quand une dépendance a une mise à jour.
+# Les outils du pipeline (dossier ci/) sont figés par hash : ils sont mis à jour à la main
+# avec uv pip compile --generate-hashes, car Dependabot ne sait pas recalculer ces hashs.
 version: 2
 updates:
   - package-ecosystem: pip
@@ -18,3 +20,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Changer de version de Python est une décision à part (tests, compatibilité).
+      # Dependabot met à jour le digest de python:3.12-slim, pas la version.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

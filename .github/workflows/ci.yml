@@ -17,6 +17,14 @@ env:
   GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
   TRIVY_VERSION: 0.77.0
   TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+  HADOLINT_VERSION: 2.16.1
+  HADOLINT_SHA256: a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244
+  SYFT_VERSION: 1.57.2
+  SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+  COSIGN_VERSION: 3.1.6
+  COSIGN_SHA256: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+  IMAGE_LOCAL: cloud-projet-app:local
+  IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
   tests:
@@ -86,9 +94,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements-security.txt
+          cache-dependency-path: ci/requirements-security.txt
       - name: Installer les outils (versions et empreintes figées)
-        run: pip install --require-hashes -r requirements-security.txt
+        run: pip install --require-hashes -r ci/requirements-security.txt
       - name: Semgrep
         id: semgrep
         continue-on-error: true
@@ -147,21 +155,124 @@ jobs:
       - name: Quality gate SCA (HIGH et CRITICAL corrigeables)
         run: ./trivy fs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 .
 
-  image:
-    name: Construction de l'image
-    needs: [tests, secrets, sast, sca]
+  iac:
+    name: IaC (Hadolint + Checkov)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Construire et démarrer l'application
+      - name: Hadolint (bonnes pratiques Dockerfile)
+        run: |
+          curl -sSfL -o hadolint "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-x86_64"
+          echo "${HADOLINT_SHA256}  hadolint" | sha256sum --check --strict
+          chmod +x hadolint && ./hadolint Dockerfile
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ci/requirements-checkov.txt
+      - name: Installer Checkov (versions et empreintes figées)
+        run: pip install --require-hashes -r ci/requirements-checkov.txt
+      - name: Checkov (mauvaises configurations)
+        run: >-
+          checkov --directory . --quiet --compact
+          --framework dockerfile github_actions kubernetes helm terraform
+          --output cli --output sarif --output-file-path console,checkov.sarif
+      - name: Publier dans l'onglet Security
+        if: always() && hashFiles('checkov.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: checkov.sarif
+          category: checkov
+
+  image:
+    name: Image (scan, SBOM, signature)
+    needs: [tests, secrets, sast, sca, iac]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+      packages: write # publier l'image dans GitHub Container Registry
+      id-token: write # signature Cosign sans clé (identité OIDC du workflow)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Installer Trivy, Syft et Cosign (empreintes vérifiées)
+        run: |
+          curl -sSfL -o trivy.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -sSfL -o syft.tgz "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          curl -sSfL -o cosign "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
+          printf '%s  %s\n' "${TRIVY_SHA256}" trivy.tgz "${SYFT_SHA256}" syft.tgz "${COSIGN_SHA256}" cosign | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf trivy.tgz -C "$RUNNER_TEMP/bin" trivy
+          tar -xzf syft.tgz -C "$RUNNER_TEMP/bin" syft
+          install -m 0755 cosign "$RUNNER_TEMP/bin/cosign"
+          rm trivy.tgz syft.tgz cosign
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Construire l'image
+        run: docker build --tag "$IMAGE_LOCAL" .
+      - name: Scanner l'image (rapport complet)
+        run: trivy image --scanners vuln --format sarif --output trivy-image.sarif "$IMAGE_LOCAL"
+      - name: Publier le scan dans l'onglet Security
+        if: always() && hashFiles('trivy-image.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
+      - name: Quality gate image (HIGH et CRITICAL corrigeables)
+        run: trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE_LOCAL"
+      - name: Générer le SBOM (CycloneDX et SPDX)
+        run: syft "docker:$IMAGE_LOCAL" --output "cyclonedx-json=sbom.cdx.json" --output "spdx-json=sbom.spdx.json"
+      - name: Conserver le SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom.*.json
+      - name: Démarrer l'application
         run: |
           echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" > .env
-          docker compose up --build --detach --wait --wait-timeout 120 web
+          docker compose up --no-build --detach --wait --wait-timeout 120 web
       - name: Vérifier que l'application répond
         run: curl --fail --silent --show-error http://127.0.0.1:8000/health
       - name: Journaux en cas d'échec
         if: failure()
         run: docker compose logs
+
+      # Publication et signature : uniquement pour main, après tous les contrôles.
+      - name: Publier l'image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: publier
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+          docker tag "$IMAGE_LOCAL" "$IMAGE:$GITHUB_SHA"
+          docker push --quiet "$IMAGE:$GITHUB_SHA"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")
+          echo "ref=$digest" >> "$GITHUB_OUTPUT"
+          echo "Image publiée : $digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Signer l'image et y attacher le SBOM (Cosign, sans clé)
+        if: steps.publier.outcome == 'success'
+        env:
+          REF: ${{ steps.publier.outputs.ref }}
+        run: |
+          cosign sign --yes "$REF"
+          cosign attest --yes --type cyclonedx --predicate sbom.cdx.json "$REF"
+      - name: Vérifier la signature et l'attestation
+        if: steps.publier.outcome == 'success'
+        env:
+          REF: ${{ steps.publier.outputs.ref }}
+          IDENTITE: https://github.com/${{ github.workflow_ref }}
+        run: |
+          cosign verify "$REF" --certificate-identity "$IDENTITE" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          cosign verify-attestation "$REF" --type cyclonedx --certificate-identity "$IDENTITE" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          echo "Signature et SBOM vérifiés pour $REF" >> "$GITHUB_STEP_SUMMARY"
