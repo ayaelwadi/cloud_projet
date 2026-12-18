@@ -82,6 +82,15 @@ Règles :
 - Une exception de sécurité doit être approuvée en revue par une autre personne que son auteur.
 - Les exceptions sont relues à chaque fin de phase ; celles qui ont expiré sont supprimées ou renouvelées avec une nouvelle justification.
 
+### Registre des exceptions en cours
+
+| Date | Composant | Alerte | Décision | Justification | Expire |
+|---|---|---|---|---|---|
+| 2026-12-18 | `mcp` 1.29.0 (dépendance de Semgrep, `ci/requirements-security.txt`) | 1 HIGH, 4 MEDIUM, corrigées en 1.30.0 | risque accepté | Semgrep 1.189 et 1.190 imposent `mcp==1.29.0` : aucune mise à jour possible sans casser l'outil. Le code vulnérable (client OAuth, transports HTTP du mode serveur MCP) n'est pas exécuté par `semgrep scan`. L'outil tourne seulement dans un runner jetable, sans secret. | 2027-03-01 |
+| 2026-12-18 | `wcmatch` 8.5.2 (dépendance de Semgrep) | 1 MEDIUM (ReDoS), corrigée en 11.2 | risque accepté | Semgrep impose `wcmatch~=8.3`. La faille demande des noms de fichiers contrôlés par un attaquant, alors que Semgrep n'analyse que les fichiers du dépôt, déjà revus en pull request. | 2027-03-01 |
+
+Action de suivi : à chaque nouvelle version de Semgrep, régénérer `ci/requirements-security.txt` et supprimer ces lignes dès que les versions corrigées sont acceptées.
+
 ## 5. Chaîne d'approvisionnement des outils
 
 Les outils du pipeline sont eux-mêmes une cible (voir la compromission de `trivy-action` en mars 2026). Pour s'en protéger :

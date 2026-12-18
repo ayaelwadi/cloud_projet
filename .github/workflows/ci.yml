@@ -13,6 +13,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # Téléchargements : échec rapide et nouvelles tentatives si le réseau bloque.
+  CURL_OPTS: --silent --show-error --fail --location --retry 3 --retry-all-errors --connect-timeout 15 --max-time 180
   GITLEAKS_VERSION: 8.30.1
   GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
   TRIVY_VERSION: 0.77.0
@@ -73,7 +75,7 @@ jobs:
           persist-credentials: false
       - name: Installer Gitleaks (empreinte vérifiée)
         run: |
-          curl -sSfL -o gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl $CURL_OPTS -o gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
           echo "${GITLEAKS_SHA256}  gitleaks.tgz" | sha256sum --check --strict
           tar -xzf gitleaks.tgz gitleaks && rm gitleaks.tgz
       - name: Rechercher des secrets dans tout l'historique
@@ -141,7 +143,7 @@ jobs:
           persist-credentials: false
       - name: Installer Trivy (empreinte vérifiée)
         run: |
-          curl -sSfL -o trivy.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl $CURL_OPTS -o trivy.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
           echo "${TRIVY_SHA256}  trivy.tgz" | sha256sum --check --strict
           tar -xzf trivy.tgz trivy && rm trivy.tgz
       - name: Rapport complet (toutes sévérités)
@@ -168,7 +170,7 @@ jobs:
           persist-credentials: false
       - name: Hadolint (bonnes pratiques Dockerfile)
         run: |
-          curl -sSfL -o hadolint "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-x86_64"
+          curl $CURL_OPTS -o hadolint "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-x86_64"
           echo "${HADOLINT_SHA256}  hadolint" | sha256sum --check --strict
           chmod +x hadolint && ./hadolint Dockerfile
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -206,9 +208,9 @@ jobs:
           persist-credentials: false
       - name: Installer Trivy, Syft et Cosign (empreintes vérifiées)
         run: |
-          curl -sSfL -o trivy.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
-          curl -sSfL -o syft.tgz "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
-          curl -sSfL -o cosign "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
+          curl $CURL_OPTS -o trivy.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl $CURL_OPTS -o syft.tgz "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          curl $CURL_OPTS -o cosign "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
           printf '%s  %s\n' "${TRIVY_SHA256}" trivy.tgz "${SYFT_SHA256}" syft.tgz "${COSIGN_SHA256}" cosign | sha256sum --check --strict
           mkdir -p "$RUNNER_TEMP/bin"
           tar -xzf trivy.tgz -C "$RUNNER_TEMP/bin" trivy
