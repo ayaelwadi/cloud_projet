@@ -1,0 +1,61 @@
+openapi: 3.0.3
+info:
+  title: API du gestionnaire de tâches
+  version: 1.0.0
+  description: API REST de l'application de démonstration. Sert aussi de cible au scan DAST (OWASP ZAP).
+servers:
+  - url: http://localhost:8000
+paths:
+  /health:
+    get:
+      summary: État de l'application et de la base
+      responses:
+        "200": {description: Application opérationnelle}
+        "503": {description: Base de données inaccessible}
+  /api/tasks:
+    get:
+      summary: Lister les tâches
+      responses:
+        "200":
+          description: Liste des tâches
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/Tache"}
+    post:
+      summary: Créer une tâche
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: {type: string, maxLength: 200, example: Écrire le rapport}
+      responses:
+        "201":
+          description: Tâche créée
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Tache"}
+        "400": {description: Titre absent ou invalide}
+  /api/tasks/{id}:
+    delete:
+      summary: Supprimer une tâche
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "204": {description: Tâche supprimée}
+        "404": {description: Tâche introuvable}
+components:
+  schemas:
+    Tache:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        title: {type: string}

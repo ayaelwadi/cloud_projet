@@ -1,0 +1,29 @@
+# Image de l'application. En production : toujours un digest signé (vérifié par Kyverno).
+image:
+  repository: ghcr.io/ayaelwadi/cloud_projet
+  digest: ""   # ex. sha256:1d8e... (prioritaire)
+  tag: ""      # uniquement pour un test local ou le staging de la CI
+  pullPolicy: IfNotPresent
+
+web:
+  replicas: 1
+  service:
+    type: ClusterIP   # NodePort pour un accès depuis l'hôte (k3d)
+    port: 8000
+    nodePort: null
+  resources:
+    requests: {cpu: 50m, memory: 96Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+
+database:
+  image:
+    repository: docker.io/library/postgres
+    digest: sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67 # 17-alpine
+  name: tasks
+  user: tasks
+  # Secret créé hors du chart (jamais dans Git), avec une clé "password".
+  existingSecret: cloud-projet-db
+  storage: 1Gi
+  resources:
+    requests: {cpu: 50m, memory: 96Mi}
+    limits: {cpu: 500m, memory: 256Mi}

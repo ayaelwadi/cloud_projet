@@ -54,6 +54,15 @@ def test_supprimer_inconnue(client):
     assert client.delete(f"/api/tasks/{uuid.uuid4()}").status_code == 404
 
 
+def test_mot_de_passe_depuis_fichier(tmp_path, monkeypatch):
+    fichier = tmp_path / "password"
+    fichier.write_text("s3cret\n", encoding="utf-8")
+    monkeypatch.setenv("PGPASSWORD_FILE", str(fichier))
+    assert db.options_connexion()["password"] == "s3cret"
+    monkeypatch.delenv("PGPASSWORD_FILE")
+    assert "password" not in db.options_connexion()
+
+
 def test_injection_sql_sans_effet(client):
     attaque = "x'); DROP TABLE tasks; --"
     assert client.post("/api/tasks", json={"title": attaque}).status_code == 201

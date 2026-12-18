@@ -1,0 +1,18 @@
+# Les politiques Kyverno sont elles aussi gérées par GitOps depuis main.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: politiques
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/ayaelwadi/cloud_projet.git
+    targetRevision: main
+    path: deploy/policies
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

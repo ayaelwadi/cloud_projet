@@ -1,0 +1,6 @@
+apiVersion: v2
+name: cloud-projet
+description: Gestionnaire de tâches (Flask + PostgreSQL) déployé de façon sécurisée
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

@@ -13,6 +13,10 @@ Ce document fixe ce que le pipeline vérifie, ce qui bloque une livraison, et co
 | Dockerfile | Hadolint | CI | une règle non respectée (niveau warning ou plus) |
 | IaC | Checkov (Dockerfile, workflows, Kubernetes, Helm, Terraform) | CI | un contrôle échoue |
 | Image | Trivy | CI | vulnérabilité HIGH ou CRITICAL corrigeable dans l'image finale |
+| DAST | OWASP ZAP (baseline passif + scan actif de l'API OpenAPI) sur un staging Kubernetes éphémère | CI | au moins une alerte de risque **High** |
+| Déploiement | Pod Security Standards `restricted` | Kubernetes (staging et production) | un pod root, privilégié ou avec des capacités Linux |
+| Admission | Kyverno `verifier-signature-image` | cluster de production | image de l'application non signée par la CI de `main` |
+| Admission | Kyverno `restreindre-images` | namespace `cloud-projet` | image hors liste autorisée, ou sans digest |
 | Dépendances | Dependabot | GitHub, chaque semaine | ne bloque pas : propose une pull request |
 | Tests | pytest | CI | un test échoue ou la couverture < 80 % |
 
@@ -33,7 +37,13 @@ cosign verify ghcr.io/ayaelwadi/cloud_projet@sha256:<digest> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-Seule une image signée par ce workflow, depuis `main`, est autorisée à être déployée (contrôle appliqué par Kyverno à la phase 4).
+Seule une image signée par ce workflow, depuis `main`, est autorisée à démarrer en production : Kyverno le vérifie à chaque création de pod.
+
+### Promotion en production
+
+Une image n'arrive en production que si **toute** la chaîne est verte : contrôles du code, scan et signature de l'image, puis déploiement réussi en staging et DAST sans alerte High. Le job « Production (GitOps) » écrit alors son digest dans `values-prod.yaml` sur la branche `deploy`, et Argo CD le déploie. Aucun outil de CI n'a d'accès au cluster de production : c'est le cluster qui tire sa configuration depuis Git.
+
+Limite connue : la signature atteste qu'une image a été construite par la CI de `main`, pas qu'elle a passé le DAST. Une amélioration possible est d'ajouter, après le DAST, une attestation signée « dast-ok » exigée par Kyverno.
 
 Les vulnérabilités MEDIUM et LOW ne bloquent pas. Elles apparaissent dans l'onglet **Security → Code scanning** de GitHub et doivent être traitées dans les délais du point 3.
 
@@ -65,7 +75,8 @@ Toute exception doit être **ciblée, justifiée et visible en revue de code**. 
 | Trivy | fichier `.trivyignore.yaml`, avec une date d'expiration obligatoire (voir ci-dessous) |
 | Gitleaks | empreinte (fingerprint) du résultat dans `.gitleaksignore`, uniquement pour un faux secret (exemple de documentation, donnée de test) |
 | Hadolint | commentaire au-dessus de l'instruction : `# hadolint ignore=<code, ex. DL3008>` suivi de la justification |
-| Checkov | commentaire dans la ressource : `# checkov:skip=<id, ex. CKV_DOCKER_2>: <justification>` |
+| Checkov | Dockerfile, Terraform : commentaire `# checkov:skip=<id>: <justification>` ; Kubernetes : annotation `checkov.io/skip1: <id>=<justification>` |
+| ZAP | règle déclarée `IGNORE` dans un fichier de règles passé à ZAP (`-c`), avec la justification en commentaire |
 
 Exemple d'exception Trivy, qui cesse d'être valable à la date indiquée :
 

@@ -25,6 +25,12 @@ env:
   SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
   COSIGN_VERSION: 3.1.6
   COSIGN_SHA256: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+  HELM_VERSION: 4.3.3
+  HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+  K3D_VERSION: 5.9.0
+  K3D_SHA256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
+  K3S_IMAGE: rancher/k3s:v1.36.8-k3s1@sha256:be6b5f16c4979560eb7a6450470bff646e84e7c1f00d6cfc473c6c0894b2a834
+  ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
   IMAGE_LOCAL: cloud-projet-app:local
   IMAGE: ghcr.io/${{ github.repository }}
 
@@ -180,10 +186,22 @@ jobs:
           cache-dependency-path: ci/requirements-checkov.txt
       - name: Installer Checkov (versions et empreintes figées)
         run: pip install --require-hashes -r ci/requirements-checkov.txt
+      - name: Générer les manifestes Kubernetes du chart Helm
+        run: |
+          curl $CURL_OPTS -o helm.tgz "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  helm.tgz" | sha256sum --check --strict
+          tar -xzf helm.tgz --strip-components=1 linux-amd64/helm && rm helm.tgz
+          mkdir -p rendu
+          ./helm lint deploy/chart --set image.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000
+          ./helm template cloud-projet deploy/chart --namespace cloud-projet \
+            --set image.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000 > rendu/production.yaml
+          # Le staging (image locale non signée) n'est pas analysé : seule la production compte ici.
+          ./helm template cloud-projet deploy/chart --namespace staging \
+            --values deploy/values-staging.yaml > /dev/null
       - name: Checkov (mauvaises configurations)
         run: >-
-          checkov --directory . --quiet --compact
-          --framework dockerfile github_actions kubernetes helm terraform
+          checkov --directory . --quiet --compact --skip-path deploy/chart
+          --framework dockerfile github_actions kubernetes terraform
           --output cli --output sarif --output-file-path console,checkov.sarif
       - name: Publier dans l'onglet Security
         if: always() && hashFiles('checkov.sarif') != ''
@@ -202,6 +220,9 @@ jobs:
       security-events: write
       packages: write # publier l'image dans GitHub Container Registry
       id-token: write # signature Cosign sans clé (identité OIDC du workflow)
+    outputs:
+      ref: ${{ steps.publier.outputs.ref }}
+      digest: ${{ steps.publier.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -246,6 +267,13 @@ jobs:
       - name: Journaux en cas d'échec
         if: failure() && hashFiles('.env') != ''
         run: docker compose logs
+      - name: Transmettre l'image au staging
+        run: docker save "$IMAGE_LOCAL" | gzip -1 > image.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: image.tar.gz
+          retention-days: 1
 
       # Publication et signature : uniquement pour main, après tous les contrôles.
       - name: Publier l'image
@@ -257,9 +285,10 @@ jobs:
           echo "$GH_TOKEN" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
           docker tag "$IMAGE_LOCAL" "$IMAGE:$GITHUB_SHA"
           docker push --quiet "$IMAGE:$GITHUB_SHA"
-          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")
-          echo "ref=$digest" >> "$GITHUB_OUTPUT"
-          echo "Image publiée : $digest" >> "$GITHUB_STEP_SUMMARY"
+          ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "digest=${ref#*@}" >> "$GITHUB_OUTPUT"
+          echo "Image publiée : $ref" >> "$GITHUB_STEP_SUMMARY"
       - name: Signer l'image et y attacher le SBOM (Cosign, sans clé)
         if: steps.publier.outcome == 'success'
         env:
@@ -278,3 +307,101 @@ jobs:
           cosign verify-attestation "$REF" --type cyclonedx --certificate-identity "$IDENTITE" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
           echo "Signature et SBOM vérifiés pour $REF" >> "$GITHUB_STEP_SUMMARY"
+
+  dast:
+    name: Staging Kubernetes + DAST (ZAP)
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+      - name: Installer k3d et Helm (empreintes vérifiées)
+        run: |
+          curl $CURL_OPTS -o k3d "https://github.com/k3d-io/k3d/releases/download/v${K3D_VERSION}/k3d-linux-amd64"
+          curl $CURL_OPTS -o helm.tgz "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
+          printf '%s  %s\n' "${K3D_SHA256}" k3d "${HELM_SHA256}" helm.tgz | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/bin"
+          install -m 0755 k3d "$RUNNER_TEMP/bin/k3d"
+          tar -xzf helm.tgz -C "$RUNNER_TEMP/bin" --strip-components=1 linux-amd64/helm
+          rm k3d helm.tgz
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Créer un cluster Kubernetes éphémère (k3s)
+        run: |
+          k3d cluster create staging --image "$K3S_IMAGE" --servers 1 --agents 0 \
+            --port '8080:30080@server:0' --k3s-arg '--disable=traefik@server:0' --wait
+          gunzip -c image.tar.gz | docker load
+          k3d image import "$IMAGE_LOCAL" --cluster staging
+      - name: Déployer en staging avec Helm (Pod Security Standards restricted)
+        run: |
+          kubectl create namespace staging
+          kubectl label namespace staging pod-security.kubernetes.io/enforce=restricted
+          kubectl create secret generic cloud-projet-db --namespace staging \
+            --from-literal="password=$(openssl rand -hex 24)"
+          helm install cloud-projet deploy/chart --namespace staging \
+            --values deploy/values-staging.yaml --wait --timeout 5m
+          curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 3 http://localhost:8080/health
+      - name: Attaquer l'application (ZAP baseline + scan actif de l'API)
+        run: |
+          mkdir -p zap && chmod 777 zap
+          sed 's#http://localhost:8000#http://localhost:8080#' docs/openapi.yaml > zap/openapi.yaml
+          lancer_zap() {
+            code=0
+            docker run --rm --network host -v "$PWD/zap:/zap/wrk:rw" "$ZAP_IMAGE" "$@" || code=$?
+            # 0 = rien, 1 = échec, 2 = avertissements : la décision revient au quality gate.
+            [ "$code" -le 2 ] || { echo "::error::ZAP a échoué (code $code)"; exit "$code"; }
+          }
+          lancer_zap zap-baseline.py -t http://localhost:8080 -J baseline.json -r baseline.html -I
+          lancer_zap zap-api-scan.py -t /zap/wrk/openapi.yaml -f openapi -J api.json -r api.html -I
+      - name: Conserver les rapports ZAP
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rapports-zap
+          path: zap/*.html
+          if-no-files-found: ignore
+      - name: Quality gate DAST (aucune alerte High)
+        run: python3 ci/zap_gate.py zap/baseline.json zap/api.json
+      - name: État du cluster en cas d'échec
+        if: failure()
+        run: |
+          kubectl get pods,events --namespace staging || true
+          kubectl logs --namespace staging --all-containers --prefix --selector app.kubernetes.io/name=cloud-projet --tail 50 || true
+
+  deploy:
+    name: Production (GitOps)
+    needs: [image, dast]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # mettre à jour la branche deploy
+    environment:
+      name: production
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: deploy
+          persist-credentials: false
+      - name: Promouvoir l'image validée (Argo CD la déploie)
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$DIGEST" in sha256:*) ;; *) echo "::error::Digest invalide : '$DIGEST'"; exit 1 ;; esac
+          sed -i "s#^  digest: .*#  digest: ${DIGEST}#" values-prod.yaml
+          grep -q "digest: ${DIGEST}" values-prod.yaml
+          if git diff --quiet; then echo "Déjà en production."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet --all --message "Production : ${DIGEST} (commit ${GITHUB_SHA::7})"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 --wrap=0)
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" push --quiet origin HEAD:deploy
+          echo "Production : ${DIGEST}" >> "$GITHUB_STEP_SUMMARY"

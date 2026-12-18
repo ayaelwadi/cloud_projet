@@ -1,0 +1,13 @@
+# Kyverno allégé : seul le contrôleur d'admission est nécessaire pour vérifier les signatures et les images.
+admissionController:
+  replicas: 1
+  container:
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {memory: 384Mi}
+backgroundController:
+  enabled: false
+cleanupController:
+  enabled: false
+reportsController:
+  enabled: false

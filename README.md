@@ -36,9 +36,12 @@ flowchart LR
   A[SAST<br>Semgrep, Bandit] --> I
   D[SCA<br>Trivy] --> I
   C[IaC<br>Hadolint, Checkov] --> I
-  I[Image<br>build, scan Trivy, SBOM Syft] --> M{main ?}
-  M -- oui --> P[Publication ghcr.io<br>signature Cosign + SBOM]
-  M -- non --> F[Fin : pull request vérifiée]
+  I[Image<br>build, scan Trivy, SBOM Syft] --> P[main : publication ghcr.io<br>signature Cosign + SBOM]
+  I --> Z[Staging k3s éphémère<br>Helm + DAST ZAP]
+  Z --> G{main et tout vert ?}
+  G -- oui --> R[Branche deploy<br>digest promu]
+  R --> A[Argo CD<br>cluster de production]
+  A --> K[Kyverno<br>signature vérifiée]
 ```
 
 1. **Lint et tests** : Ruff, puis pytest avec PostgreSQL (couverture minimale : 80 %).
@@ -48,6 +51,28 @@ flowchart LR
 5. **IaC** : Hadolint sur le Dockerfile, Checkov sur le Dockerfile, les workflows et l'infrastructure.
 6. **Image** : build, scan Trivy de l'image, SBOM (CycloneDX + SPDX), test de démarrage.
    Sur `main` uniquement : publication sur `ghcr.io/ayaelwadi/cloud_projet`, signature Cosign sans clé et SBOM attaché.
+7. **Staging + DAST** : cluster Kubernetes éphémère (k3s), déploiement Helm sous Pod Security Standards `restricted`,
+   puis attaque par OWASP ZAP (scan passif du site et scan actif de l'API décrite dans [docs/openapi.yaml](docs/openapi.yaml)).
+8. **Production (GitOps)**, sur `main` si tout est vert : le digest validé est écrit sur la branche `deploy`, et Argo CD le déploie.
+
+## Cluster de production local (GitOps)
+
+Prérequis : Docker Desktop démarré, environ 3 Go de RAM libre.
+
+```
+powershell -ExecutionPolicy Bypass -File deploy\bootstrap\bootstrap.ps1
+```
+
+Le script crée un cluster k3d, installe Kyverno et Argo CD, puis leur confie l'application et les politiques.
+
+| Élément | Emplacement |
+|---|---|
+| Chart Helm (application + PostgreSQL + NetworkPolicies) | [deploy/chart/](deploy/chart/) |
+| Politiques Kyverno (signature, registres autorisés) | [deploy/policies/](deploy/policies/) |
+| Applications Argo CD | [deploy/argocd/](deploy/argocd/) |
+| Version en production | fichier `values-prod.yaml` de la branche `deploy` |
+
+Supprimer le cluster : `k3d cluster delete cloud-projet`.
 
 Les résultats de sécurité sont visibles dans l'onglet **Security → Code scanning** du dépôt.
 Les seuils bloquants et la gestion des exceptions sont décrits dans [docs/politique-securite.md](docs/politique-securite.md).
@@ -65,6 +90,6 @@ Gitleaks, Ruff et quelques vérifications de base s'exécutent alors avant chaqu
 - [x] Phase 1 : application et pipeline CI de base
 - [x] Phase 2 : secrets, SAST, SCA
 - [x] Phase 3 : conteneurs, SBOM, signature, IaC
-- [ ] Phase 4 : déploiement continu et DAST
+- [x] Phase 4 : déploiement continu et DAST
 - [ ] Phase 5 : durcissement de la chaîne
 - [ ] Phase 6 : centralisation et métriques

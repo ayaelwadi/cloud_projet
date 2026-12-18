@@ -2,8 +2,13 @@
 
 La connexion est configurée par les variables d'environnement standard de
 PostgreSQL : PGHOST, PGPORT, PGDATABASE, PGUSER et PGPASSWORD.
+PGPASSWORD_FILE, si elle est définie, désigne un fichier contenant le mot de
+passe (secret Kubernetes monté en fichier plutôt qu'exposé dans l'environnement).
 Les requêtes sont toutes paramétrées (%s) pour éviter les injections SQL.
 """
+
+import os
+from pathlib import Path
 
 import psycopg
 from psycopg.rows import dict_row
@@ -19,8 +24,16 @@ CREATE TABLE IF NOT EXISTS tasks (
 """
 
 
+def options_connexion():
+    options = {"connect_timeout": 5, "row_factory": dict_row}
+    fichier = os.environ.get("PGPASSWORD_FILE")
+    if fichier:
+        options["password"] = Path(fichier).read_text(encoding="utf-8").strip()
+    return options
+
+
 def connexion():
-    return psycopg.connect(connect_timeout=5, row_factory=dict_row)
+    return psycopg.connect(**options_connexion())
 
 
 def initialiser():

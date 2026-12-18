@@ -1,0 +1,33 @@
+# Seule une image signée par le pipeline CI, depuis la branche main, peut démarrer.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: verifier-signature-image
+  annotations:
+    policies.kyverno.io/title: Vérifier la signature Cosign de l'image
+    policies.kyverno.io/description: >-
+      Refuse tout pod dont l'image ghcr.io/ayaelwadi/cloud_projet n'est pas signée (Cosign sans clé)
+      par le workflow .github/workflows/ci.yml de la branche main. Remplace aussi le tag par le digest vérifié.
+spec:
+  webhookTimeoutSeconds: 30
+  background: false
+  rules:
+    - name: image-signee-par-la-ci
+      match:
+        any:
+          - resources:
+              kinds: ["Pod"]
+      verifyImages:
+        - imageReferences: ["ghcr.io/ayaelwadi/cloud_projet*"]
+          type: SigstoreBundle
+          failureAction: Enforce
+          mutateDigest: true
+          verifyDigest: true
+          required: true
+          attestors:
+            - entries:
+                - keyless:
+                    issuer: https://token.actions.githubusercontent.com
+                    subject: https://github.com/ayaelwadi/cloud_projet/.github/workflows/ci.yml@refs/heads/main
+                    rekor:
+                      url: https://rekor.sigstore.dev

@@ -1,0 +1,30 @@
+# Dans le namespace de l'application, seules deux images sont admises, et toujours par digest.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: restreindre-images
+  annotations:
+    policies.kyverno.io/title: Registres autorisés et images figées par digest
+    policies.kyverno.io/description: >-
+      Dans le namespace cloud-projet, seules l'image de l'application (ghcr.io/ayaelwadi/cloud_projet)
+      et l'image officielle PostgreSQL sont autorisées, et uniquement référencées par digest (@sha256:).
+spec:
+  background: true
+  rules:
+    - name: registres-autorises-par-digest
+      match:
+        any:
+          - resources:
+              kinds: ["Pod"]
+              namespaces: ["cloud-projet"]
+      validate:
+        failureAction: Enforce
+        message: >-
+          Image refusée : seules ghcr.io/ayaelwadi/cloud_projet@sha256:... et
+          docker.io/library/postgres@sha256:... sont autorisées dans ce namespace.
+        pattern:
+          spec:
+            =(initContainers):
+              - image: "ghcr.io/ayaelwadi/cloud_projet@sha256:* | docker.io/library/postgres@sha256:*"
+            containers:
+              - image: "ghcr.io/ayaelwadi/cloud_projet@sha256:* | docker.io/library/postgres@sha256:*"

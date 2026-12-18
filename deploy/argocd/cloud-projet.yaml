@@ -1,0 +1,32 @@
+# GitOps : Argo CD déploie le chart de main avec le digest validé, publié par la CI sur la branche "deploy".
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloud-projet
+  namespace: argocd
+spec:
+  project: default
+  sources:
+    - repoURL: https://github.com/ayaelwadi/cloud_projet.git
+      targetRevision: main
+      path: deploy/chart
+      helm:
+        valueFiles:
+          - $prod/values-prod.yaml
+    - repoURL: https://github.com/ayaelwadi/cloud_projet.git
+      targetRevision: deploy
+      ref: prod
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cloud-projet
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    managedNamespaceMetadata:
+      labels:
+        # Pod Security Standards : Kubernetes refuse tout pod qui ne respecte pas le profil "restricted".
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: latest

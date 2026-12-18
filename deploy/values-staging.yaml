@@ -1,0 +1,9 @@
+# Staging éphémère de la CI : image construite dans le job, importée dans k3d (non signée).
+image:
+  repository: cloud-projet-app
+  tag: local
+  pullPolicy: Never
+web:
+  service:
+    type: NodePort
+    nodePort: 30080

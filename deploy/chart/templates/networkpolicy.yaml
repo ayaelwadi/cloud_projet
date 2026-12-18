@@ -1,0 +1,48 @@
+﻿# Par défaut, tout trafic entrant est refusé vers les pods de l'application.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-default-deny
+  {{- include "cp.meta" . | nindent 2 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "cp.selector" . | nindent 6 }}
+  policyTypes: ["Ingress"]
+---
+# L'interface web est joignable sur son port HTTP.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-web
+  {{- include "cp.meta" . | nindent 2 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "cp.selector" . | nindent 6 }}
+      app.kubernetes.io/component: web
+  policyTypes: ["Ingress"]
+  ingress:
+    - ports:
+        - port: 8000
+---
+# La base de données n'accepte que l'application.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-db
+  {{- include "cp.meta" . | nindent 2 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "cp.selector" . | nindent 6 }}
+      app.kubernetes.io/component: db
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "cp.selector" . | nindent 14 }}
+              app.kubernetes.io/component: web
+      ports:
+        - port: 5432
