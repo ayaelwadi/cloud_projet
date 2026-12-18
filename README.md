@@ -26,15 +26,30 @@ Arrêter : `docker compose down` (ajouter `--volumes` pour effacer les données)
 
 ## Pipeline
 
-Le fichier `.github/workflows/ci.yml` s'exécute à chaque pull request et à chaque push sur `main` :
+Le fichier `.github/workflows/ci.yml` s'exécute à chaque pull request et à chaque push sur `main`.
+Les quatre premiers contrôles tournent en parallèle ; l'image n'est construite que s'ils passent tous.
 
 1. **Lint et tests** : Ruff, puis pytest avec PostgreSQL (couverture minimale : 80 %).
-2. **Construction de l'image** : build Docker, démarrage et vérification de `/health`.
+2. **Secrets** : Gitleaks sur tout l'historique Git.
+3. **SAST** : Semgrep et Bandit.
+4. **SCA** : Trivy sur les dépendances.
+5. **Construction de l'image** : build Docker, démarrage et vérification de `/health`.
+
+Les résultats de sécurité sont visibles dans l'onglet **Security → Code scanning** du dépôt.
+Les seuils bloquants et la gestion des exceptions sont décrits dans [docs/politique-securite.md](docs/politique-securite.md).
+
+## Contrôles sur le poste du développeur
+
+```
+pre-commit install
+```
+
+Gitleaks, Ruff et quelques vérifications de base s'exécutent alors avant chaque commit.
 
 ## Avancement
 
 - [x] Phase 1 : application et pipeline CI de base
-- [ ] Phase 2 : secrets, SAST, SCA
+- [x] Phase 2 : secrets, SAST, SCA
 - [ ] Phase 3 : conteneurs, SBOM, signature, IaC
 - [ ] Phase 4 : déploiement continu et DAST
 - [ ] Phase 5 : durcissement de la chaîne
