@@ -1,0 +1,8 @@
+# Production : mis à jour automatiquement par le job "Production (GitOps)" de la CI,
+# uniquement après le scan de l'image, la signature et le DAST. Ne pas modifier à la main.
+image:
+  digest: sha256:1d8ec1748ab299ba9a3083f38ba60ec8ed401f846609b0b98d031cc211d6a7d8
+web:
+  service:
+    type: NodePort
+    nodePort: 30080
